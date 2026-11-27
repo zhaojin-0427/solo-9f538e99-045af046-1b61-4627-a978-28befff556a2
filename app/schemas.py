@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 Team = Literal["A", "B"]
 PenaltyStatus = Literal["waiting", "timing", "ended"]
@@ -71,6 +71,7 @@ class StateOut(BaseModel):
     releasable: list[dict[str, Any]]
     penalties: list[dict[str, Any]]
     goals: list[dict[str, Any]]
+    lineup_round: dict[str, Any] | None = None
 
 
 class ActionOut(BaseModel):
@@ -82,3 +83,46 @@ class ActionOut(BaseModel):
 
 class ErrorOut(BaseModel):
     detail: str
+
+
+# ---------------------------------------------------------------- 换人申报
+
+
+class LineupRoundIn(BaseModel):
+    home_team: Team = Field(..., description="主队；另一队自动为客队（客队先报）")
+    goalies: dict[Team, str] = Field(
+        ..., min_length=2, max_length=2,
+        description="双方守门员号码，键为队伍（A/B）；申报只能填非守门员球员号")
+
+
+class LineupDeclareIn(BaseModel):
+    team: Team = Field(..., description="申报队伍（客队先报，主队后报）")
+    players: list[str] = Field(
+        ..., min_length=1,
+        description="非守门员球员号，1~5 个；同队不得重复，"
+                    "每有一张在计罚单调减一个名额，含未确认离席罚单的球员不得列入")
+    away_report_no: int | None = Field(
+        None, ge=1,
+        description="主队必填：所依据的客队报号；客队申报留空")
+
+    @model_validator(mode="after")
+    def _check_players(self):
+        if any(not p or not p.strip() for p in self.players):
+            raise ValueError("球员号不能为空")
+        if len(self.players) > 5:
+            raise ValueError("每队名单上限为 5 人")
+        if len(set(self.players)) != len(self.players):
+            raise ValueError("同队申报不得重复填写球员号")
+        return self
+
+
+class LineupIssueIn(BaseModel):
+    away_report_no: int = Field(..., ge=1, description="客队报号")
+    home_report_no: int = Field(..., ge=1, description="主队报号")
+
+
+class LineupRoundsOut(BaseModel):
+    version: int
+    clock: int
+    current_round: dict[str, Any] | None
+    rounds: list[dict[str, Any]]
